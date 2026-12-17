@@ -20,7 +20,7 @@ import {
   users,
 } from './src/db/schema.ts';
 import { ensureCatalogSeeded } from './src/db/seed.ts';
-import { AuthRequest, requireAuth, requireManager } from './src/middleware/auth.ts';
+import { type AuthRequest, requireAuth, requireManager } from './src/middleware/auth.ts';
 import { convertUsdToLocal, getCurrencyForCountry, RESIDENCE_COUNTRIES } from './src/shared/currencies.ts';
 import {
   attachWebSocketServer,
@@ -68,7 +68,7 @@ function detectCardBrand(digits: string): string {
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   app.use(express.json({ limit: '1mb' }));
   attachWebSocketServer(httpServer);
