@@ -14,6 +14,8 @@ interface AuthContextValue {
   theme: 'light' | 'dark';
   toggleTheme: () => void;
   loginWithGoogle: () => Promise<void>;
+  authError: string | null;
+  clearAuthError: () => void;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   apiFetch: <T = any>(url: string, options?: RequestInit) => Promise<T>;
@@ -55,6 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [onlineClientUids, setOnlineClientUids] = useState<string[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessageItem[]>([]);
   const [bookingVersion, setBookingVersion] = useState(0);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
       return Notification.permission;
@@ -140,9 +143,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const data = await apiFetch<{ user: UserProfile }>('/api/auth/me');
       setProfile(data.user);
+      setAuthError(null);
       await loadNotifications();
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to refresh profile:', err);
+      setAuthError(err?.message || 'Не удалось загрузить профиль пользователя с сервера.');
     }
   }, [apiFetch, loadNotifications]);
 
@@ -253,8 +258,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [connectWebSocket, loadChatHistory, refreshProfile]);
 
+  const clearAuthError = useCallback(() => setAuthError(null), []);
+
   const loginWithGoogle = useCallback(async () => {
-    await signInWithPopup(auth, googleAuthProvider);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleAuthProvider);
+    } catch (err: any) {
+      const code = err?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `Домен «${window.location.hostname}» ещё не добавлен в Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('Браузер заблокировал всплывающее окно Google. Разрешите всплывающие окна для этого сайта.');
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      } else {
+        setAuthError(err?.message || 'Не удалось выполнить вход через Google.');
+      }
+    }
   }, []);
 
   const logout = useCallback(async () => {
@@ -320,6 +343,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         theme,
         toggleTheme,
         loginWithGoogle,
+        authError,
+        clearAuthError,
         logout,
         refreshProfile,
         apiFetch,

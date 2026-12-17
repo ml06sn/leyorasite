@@ -67,6 +67,8 @@ function TravelBureauApp() {
     theme,
     toggleTheme,
     loginWithGoogle,
+    authError,
+    clearAuthError,
     unreadCount,
     latestToast,
     dismissToast,
@@ -288,6 +290,21 @@ function TravelBureauApp() {
       )}
 
       <main className="flex-1">
+        {authError && (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+            <div className="p-4 text-sm bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-xl flex items-start justify-between gap-4">
+              <span>{authError}</span>
+              <button
+                type="button"
+                onClick={clearAuthError}
+                className="p-0.5 text-rose-500 hover:text-rose-800 dark:hover:text-rose-200 shrink-0"
+                aria-label="Закрыть сообщение об ошибке входа"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
         {view === 'cabinet' && profile && (
           <ClientCabinet
             onPayBooking={(booking: BookingItem) =>

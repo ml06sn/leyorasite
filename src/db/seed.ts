@@ -1,4 +1,5 @@
 import { count } from 'drizzle-orm';
+import { ensureDatabaseSchema } from './ensureSchema.ts';
 import { db } from './index.ts';
 import { countries, hotels, reviews, tours, trains, users } from './schema.ts';
 
@@ -11,6 +12,7 @@ export async function ensureCatalogSeeded(): Promise<void> {
 
   seedPromise = (async () => {
     try {
+      await ensureDatabaseSchema();
       const existingCountries = await db.select({ value: count() }).from(countries);
       if ((existingCountries[0]?.value ?? 0) > 0) {
         return;

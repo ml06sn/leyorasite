@@ -19,6 +19,7 @@ import {
   trains,
   users,
 } from './src/db/schema.ts';
+import { ensureDatabaseSchema } from './src/db/ensureSchema.ts';
 import { ensureCatalogSeeded } from './src/db/seed.ts';
 import { type AuthRequest, requireAuth, requireManager } from './src/middleware/auth.ts';
 import { convertUsdToLocal, getCurrencyForCountry, RESIDENCE_COUNTRIES } from './src/shared/currencies.ts';
@@ -1016,6 +1017,11 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
+    ensureDatabaseSchema()
+      .then(() => ensureCatalogSeeded())
+      .catch((err) => {
+        console.error('Initial DB bootstrap skipped/failed:', err?.message || err);
+      });
   });
 }
 
