@@ -1167,6 +1167,32 @@ async function startServer() {
     }
   });
 
+  app.get('/api/html-site/download', (_req, res) => {
+    try {
+      const htmlPath = path.resolve(process.cwd(), 'LEYORA_Site.html');
+      if (!fs.existsSync(htmlPath)) {
+        return res.status(404).json({ error: 'HTML-версия сайта ещё не создана.' });
+      }
+      res.download(htmlPath, 'LEYORA_Site.html');
+    } catch (error: any) {
+      console.error('HTML site download error:', error);
+      res.status(500).json({ error: 'Не удалось скачать HTML-версию сайта.' });
+    }
+  });
+
+  app.get('/api/html-zip/download', (_req, res) => {
+    try {
+      const zipPath = path.resolve(process.cwd(), 'LEYORA_HTML.zip');
+      if (!fs.existsSync(zipPath)) {
+        return res.status(404).json({ error: 'Архив только из HTML-файлов ещё не создан.' });
+      }
+      res.download(zipPath, 'LEYORA_HTML.zip');
+    } catch (error: any) {
+      console.error('HTML zip download error:', error);
+      res.status(500).json({ error: 'Не удалось скачать HTML-архив сайта.' });
+    }
+  });
+
   // Vite dev middleware or static dist serving
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {

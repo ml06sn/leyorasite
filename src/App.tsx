@@ -963,7 +963,7 @@ function TravelBureauApp() {
             <BrandLogo className="scale-90 origin-left" />
             <span>© {new Date().getFullYear()} Бюро путешествий. Все права защищены.</span>
           </div>
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center gap-6">
             <button type="button" onClick={() => navigateSection('tours-section')} className="hover:underline">
               Туры
             </button>
@@ -976,6 +976,9 @@ function TravelBureauApp() {
             <button type="button" onClick={() => navigateSection('reviews-section')} className="hover:underline">
               Отзывы
             </button>
+            <a href="/api/html-zip/download" download="LEYORA_HTML.zip" className="hover:underline">
+              Скачать HTML (ZIP)
+            </a>
           </div>
         </div>
       </footer>
