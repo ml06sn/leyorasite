@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Globe2, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { getCurrencyForCountry, RESIDENCE_COUNTRIES } from '../shared/currencies';
@@ -17,6 +17,15 @@ export function RegistrationModal({ isOpen, onClose, forceCompletion = false }: 
   const [passportNumber, setPassportNumber] = useState(profile?.passportNumber || '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (profile) {
+      setFullName(profile.fullName || '');
+      setPhone(profile.phone || '');
+      setCountryCode(profile.countryCode || 'RU');
+      setPassportNumber(profile.passportNumber || '');
+    }
+  }, [profile]);
 
   if (!isOpen || !profile) return null;
 

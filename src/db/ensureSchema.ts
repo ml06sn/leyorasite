@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { createPool } from './index.ts';
+import { createPool, getPgliteClient, isEmbeddedDatabase } from './index.ts';
 
 let schemaPromise: Promise<void> | null = null;
 
@@ -25,10 +25,13 @@ const SCHEMA_SQL = `
     country_code TEXT NOT NULL DEFAULT 'RU',
     currency_code TEXT NOT NULL DEFAULT 'RUB',
     passport_number TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT 'client',
     registration_completed BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMP NOT NULL DEFAULT now()
   );
+
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT '';
 
   CREATE TABLE IF NOT EXISTS hotels (
     id SERIAL PRIMARY KEY,
@@ -166,11 +169,29 @@ export async function ensureDatabaseSchema(): Promise<void> {
   }
 
   schemaPromise = (async () => {
-    const pool = createPool();
-    const check = await pool.query(`SELECT to_regclass('public.countries') AS tbl`);
-    if (check.rows[0]?.tbl) {
+    if (isEmbeddedDatabase()) {
+      const pglite = getPgliteClient();
+      await pglite.exec(SCHEMA_SQL);
       return;
     }
+
+    const pool = createPool();
+    const check = await pool.query(`
+      SELECT
+        to_regclass('public.countries') AS tbl,
+        EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'password_hash'
+        ) AS has_pw_col
+    `);
+    if (check.rows[0]?.tbl && check.rows[0]?.has_pw_col) {
+      return;
+    }
+
+    const sqlToRun =
+      check.rows[0]?.tbl && !check.rows[0]?.has_pw_col
+        ? `ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT '';`
+        : SCHEMA_SQL;
 
     const adminUser = process.env.SQL_ADMIN_USER?.trim();
     const adminPassword = process.env.SQL_ADMIN_PASSWORD;
@@ -186,14 +207,14 @@ export async function ensureDatabaseSchema(): Promise<void> {
         connectionTimeoutMillis: 15000,
       });
       try {
-        await adminPool.query(SCHEMA_SQL);
+        await adminPool.query(sqlToRun);
       } finally {
         await adminPool.end();
       }
       return;
     }
 
-    await pool.query(SCHEMA_SQL);
+    await pool.query(sqlToRun);
   })().catch((err) => {
     schemaPromise = null;
     throw err;

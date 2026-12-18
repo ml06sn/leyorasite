@@ -20,6 +20,7 @@ import { ClientCabinet } from './components/ClientCabinet';
 import { ManagerDashboard } from './components/ManagerDashboard';
 import { SupportChatDrawer } from './components/SupportChatDrawer';
 import { ReviewModal } from './components/ReviewModal';
+import { AuthModal } from './components/AuthModal';
 import { BrandLogo } from './components/BrandLogo';
 
 interface CatalogResponse {
@@ -66,7 +67,7 @@ function TravelBureauApp() {
     setGuestCountryCode,
     theme,
     toggleTheme,
-    loginWithGoogle,
+    openAuthModal,
     authError,
     clearAuthError,
     unreadCount,
@@ -255,7 +256,7 @@ function TravelBureauApp() {
             ) : (
               <button
                 type="button"
-                onClick={() => loginWithGoogle()}
+                onClick={() => openAuthModal('login')}
                 className="px-4 py-2 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 Войти / Регистрация
@@ -979,32 +980,47 @@ function TravelBureauApp() {
         </div>
       </footer>
 
-      <RegistrationModal
-        isOpen={needsRegistration || showRegistration}
-        forceCompletion={needsRegistration}
-        onClose={() => setShowRegistration(false)}
-      />
+      {(needsRegistration || showRegistration) && (
+        <RegistrationModal
+          isOpen
+          forceCompletion={needsRegistration}
+          onClose={() => setShowRegistration(false)}
+        />
+      )}
 
-      <BookingPaymentModal
-        target={bookingTarget}
-        hotels={catalog.hotels}
-        onClose={() => setBookingTarget(null)}
-        onSuccess={() => {
-          loadCatalog();
-        }}
-      />
+      {bookingTarget && (
+        <BookingPaymentModal
+          key={
+            bookingTarget.type === 'pay_existing'
+              ? `pay-${bookingTarget.booking.id}`
+              : bookingTarget.type === 'tour'
+              ? `tour-${bookingTarget.tour.id}-${bookingTarget.initialClass || 'economy'}`
+              : `train-${bookingTarget.train.id}-${bookingTarget.initialClass || 'economy'}`
+          }
+          target={bookingTarget}
+          hotels={catalog.hotels}
+          onClose={() => setBookingTarget(null)}
+          onSuccess={() => {
+            loadCatalog();
+          }}
+        />
+      )}
 
-      <ReviewModal
-        isOpen={reviewContext.open}
-        initialTour={reviewContext.tour}
-        initialTrain={reviewContext.train}
-        initialClass={reviewContext.tripClass}
-        tours={catalog.tours}
-        trains={catalog.trains}
-        onClose={() => setReviewContext({ open: false })}
-        onSubmitted={loadCatalog}
-      />
+      {reviewContext.open && (
+        <ReviewModal
+          key={`review-${reviewContext.tour?.id || 0}-${reviewContext.train?.id || 0}-${reviewContext.tripClass || 'economy'}`}
+          isOpen
+          initialTour={reviewContext.tour}
+          initialTrain={reviewContext.train}
+          initialClass={reviewContext.tripClass}
+          tours={catalog.tours}
+          trains={catalog.trains}
+          onClose={() => setReviewContext({ open: false })}
+          onSubmitted={loadCatalog}
+        />
+      )}
 
+      <AuthModal />
       <SupportChatDrawer />
     </div>
   );

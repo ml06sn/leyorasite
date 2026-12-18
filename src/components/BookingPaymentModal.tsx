@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, Lock, CheckCircle2, CreditCard, Building2, QrCode, ShieldCheck } from 'lucide-react';
 import { BookingItem, Hotel, Tour, Train } from '../types/travel';
 import { useAuth } from '../contexts/AuthContext';
@@ -17,7 +17,7 @@ interface BookingPaymentModalProps {
 }
 
 export function BookingPaymentModal({ target, hotels, onClose, onSuccess }: BookingPaymentModalProps) {
-  const { profile, activeCurrencyCode, apiFetch, loginWithGoogle } = useAuth();
+  const { profile, activeCurrencyCode, apiFetch, openAuthModal } = useAuth();
 
   const initialClass =
     target && target.type !== 'pay_existing' ? target.initialClass || 'economy' : 'economy';
@@ -55,6 +55,14 @@ export function BookingPaymentModal({ target, hotels, onClose, onSuccess }: Book
   const [error, setError] = useState('');
   const [receiptTxId, setReceiptTxId] = useState('');
 
+  useEffect(() => {
+    if (!profile) return;
+    if (profile.fullName) {
+      setPassengerNames((prev) => prev || profile.fullName);
+      setCardHolder((prev) => prev || profile.fullName.toUpperCase());
+    }
+  }, [profile]);
+
   const availableHotels = useMemo(() => {
     if (!target || target.type !== 'tour') return hotels;
     const countryHotels = hotels.filter((h) => h.countryId === target.tour.countryId);
@@ -87,11 +95,7 @@ export function BookingPaymentModal({ target, hotels, onClose, onSuccess }: Book
     e.preventDefault();
     setError('');
     if (!profile) {
-      try {
-        await loginWithGoogle();
-      } catch {
-        setError('Войдите в аккаунт для оформления бронирования.');
-      }
+      openAuthModal('login');
       return;
     }
 
@@ -447,16 +451,31 @@ export function BookingPaymentModal({ target, hotels, onClose, onSuccess }: Book
               {payMethod === 'card' && (
                 <div className="space-y-4">
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                      Номер карты (МИР / Visa / Mastercard)
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Номер карты (МИР / Visa / Mastercard)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCardNumber('2200 7007 0000 0002');
+                          setCardExpiry('09/29');
+                          setCardCvc('777');
+                          setCardHolder((profile?.fullName || 'ALEXEY IVANOV').toUpperCase());
+                          setError('');
+                        }}
+                        className="text-[11px] font-medium text-sky-700 dark:text-sky-400 hover:underline whitespace-nowrap"
+                      >
+                        Подставить тестовую карту
+                      </button>
+                    </div>
                     <input
                       type="text"
                       required
                       inputMode="numeric"
                       value={cardNumber}
                       onChange={(e) => setCardNumber(formatCardInput(e.target.value))}
-                      placeholder="4276 5500 1234 5678"
+                      placeholder="2200 7007 0000 0002"
                       className="w-full px-3.5 py-2.5 text-sm font-mono-tabular bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
                     />
                   </div>

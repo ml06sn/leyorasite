@@ -4,6 +4,16 @@ import { auth, googleAuthProvider } from '../lib/firebase';
 import { ChatMessageItem, NotificationItem, UserProfile } from '../types/travel';
 import { getCurrencyForCountry } from '../shared/currencies';
 
+export interface RegisterEmailPayload {
+  email: string;
+  password: string;
+  fullName: string;
+  phone: string;
+  countryCode: string;
+  passportNumber?: string;
+  claimFirstManager?: boolean;
+}
+
 interface AuthContextValue {
   firebaseUser: FirebaseUser | null;
   profile: UserProfile | null;
@@ -13,6 +23,12 @@ interface AuthContextValue {
   setGuestCountryCode: (code: string) => void;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
+  authModalOpen: boolean;
+  authModalMode: 'login' | 'register';
+  openAuthModal: (mode?: 'login' | 'register') => void;
+  closeAuthModal: () => void;
+  loginWithEmail: (email: string, password: string) => Promise<void>;
+  registerWithEmail: (payload: RegisterEmailPayload) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
   authError: string | null;
   clearAuthError: () => void;
@@ -30,7 +46,7 @@ interface AuthContextValue {
   onlineManagersCount: number;
   onlineClientUids: string[];
   chatMessages: ChatMessageItem[];
-  sendChatMessage: (body: string, clientUid?: string) => void;
+  sendChatMessage: (body: string, clientUid?: string) => Promise<void>;
   loadChatHistory: (clientUid?: string) => Promise<void>;
   bookingVersion: number;
 }
@@ -42,6 +58,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [guestCountryCode, setGuestCountryCode] = useState<string>('RU');
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof window !== 'undefined') {
       const stored = window.localStorage.getItem('meridian-theme');
@@ -65,6 +83,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return 'unsupported';
   });
 
+  const localTokenRef = useRef<string | null>(null);
   const idTokenRef = useRef<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -83,7 +102,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
+  const openAuthModal = useCallback((mode: 'login' | 'register' = 'login') => {
+    setAuthError(null);
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
+  }, []);
+
+  const closeAuthModal = useCallback(() => {
+    setAuthModalOpen(false);
+  }, []);
+
   const getFreshToken = useCallback(async () => {
+    if (localTokenRef.current) {
+      return localTokenRef.current;
+    }
     const current = auth.currentUser;
     if (!current) return null;
     const token = await current.getIdToken();
@@ -112,7 +144,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loadNotifications = useCallback(async () => {
-    if (!auth.currentUser) return;
+    if (!localTokenRef.current && !auth.currentUser) return;
     try {
       const data = await apiFetch<{ notifications: NotificationItem[] }>('/api/notifications');
       setNotifications(data.notifications);
@@ -123,7 +155,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const loadChatHistory = useCallback(
     async (clientUid?: string) => {
-      if (!auth.currentUser) return;
+      if (!localTokenRef.current && !auth.currentUser) return;
       try {
         const query = clientUid ? `?clientUid=${encodeURIComponent(clientUid)}` : '';
         const data = await apiFetch<{ messages: ChatMessageItem[] }>(`/api/chat/messages${query}`);
@@ -136,7 +168,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshProfile = useCallback(async () => {
-    if (!auth.currentUser) {
+    if (!localTokenRef.current && !auth.currentUser) {
       setProfile(null);
       return;
     }
@@ -155,7 +187,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const token = await getFreshToken();
     if (!token) return;
 
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+    if (
+      wsRef.current &&
+      (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)
+    ) {
       return;
     }
 
@@ -213,7 +248,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ws.onclose = () => {
       setWsConnected(false);
       wsRef.current = null;
-      if (auth.currentUser) {
+      if (localTokenRef.current || auth.currentUser) {
         reconnectTimerRef.current = window.setTimeout(() => {
           connectWebSocket();
         }, 3000);
@@ -225,16 +260,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (user) {
+        localTokenRef.current = null;
         try {
           const token = await user.getIdToken();
           idTokenRef.current = token;
           await refreshProfile();
           await loadChatHistory();
           await connectWebSocket();
+          setAuthModalOpen(false);
         } catch (err) {
           console.error('Auth state init error:', err);
         }
-      } else {
+      } else if (!localTokenRef.current) {
         idTokenRef.current = null;
         setProfile(null);
         setNotifications([]);
@@ -260,36 +297,103 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
+  const loginWithEmail = useCallback(
+    async (email: string, password: string) => {
+      setAuthError(null);
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Не удалось выполнить вход.');
+      }
+
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      localTokenRef.current = data.token;
+      idTokenRef.current = null;
+      setProfile(data.user);
+      setAuthModalOpen(false);
+      await loadNotifications();
+      await loadChatHistory();
+      await connectWebSocket();
+    },
+    [connectWebSocket, loadChatHistory, loadNotifications]
+  );
+
+  const registerWithEmail = useCallback(
+    async (payload: RegisterEmailPayload) => {
+      setAuthError(null);
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Не удалось зарегистрироваться.');
+      }
+
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      localTokenRef.current = data.token;
+      idTokenRef.current = null;
+      setProfile(data.user);
+      setAuthModalOpen(false);
+      await loadNotifications();
+      await loadChatHistory();
+      await connectWebSocket();
+    },
+    [connectWebSocket, loadChatHistory, loadNotifications]
+  );
+
   const loginWithGoogle = useCallback(async () => {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleAuthProvider);
+      setAuthModalOpen(false);
     } catch (err: any) {
       const code = err?.code || '';
       if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          `Домен «${window.location.hostname}» ещё не добавлен в Firebase Console → Authentication → Settings → Authorized domains.`
-        );
+        const msg = `Домен «${window.location.hostname}» не добавлен в Firebase Authorized domains — используйте вход или регистрацию по Email и паролю.`;
+        setAuthError(msg);
+        throw new Error(msg);
       } else if (code === 'auth/popup-blocked') {
-        setAuthError('Браузер заблокировал всплывающее окно Google. Разрешите всплывающие окна для этого сайта.');
+        const msg = 'Браузер заблокировал всплывающее окно Google. Разрешите окна или войдите по Email и паролю.';
+        setAuthError(msg);
+        throw new Error(msg);
       } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         return;
       } else {
-        setAuthError(err?.message || 'Не удалось выполнить вход через Google.');
+        const msg = err?.message || 'Не удалось выполнить вход через Google. Попробуйте Email и пароль.';
+        setAuthError(msg);
+        throw new Error(msg);
       }
     }
   }, []);
 
   const logout = useCallback(async () => {
+    localTokenRef.current = null;
+    idTokenRef.current = null;
     if (reconnectTimerRef.current) {
       clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
     }
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
     }
-    await signOut(auth);
+    setWsConnected(false);
+    await signOut(auth).catch(() => {});
     setProfile(null);
+    setNotifications([]);
+    setChatMessages([]);
   }, []);
 
   const markNotificationsRead = useCallback(async () => {
@@ -310,18 +414,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setPushPermission(result);
   }, []);
 
-  const sendChatMessage = useCallback((body: string, clientUid?: string) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      return;
-    }
-    wsRef.current.send(
-      JSON.stringify({
-        type: 'chat:send',
-        body,
-        clientUid,
-      })
-    );
-  }, []);
+  const sendChatMessage = useCallback(
+    async (body: string, clientUid?: string) => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'chat:send',
+            body,
+            clientUid,
+          })
+        );
+        return;
+      }
+
+      const data = await apiFetch<{ messages: ChatMessageItem[] }>('/api/chat/send', {
+        method: 'POST',
+        body: JSON.stringify({ body, clientUid }),
+      });
+      if (Array.isArray(data.messages)) {
+        setChatMessages((prev) => {
+          const next = [...prev];
+          for (const msg of data.messages) {
+            if (!next.some((existing) => existing.id === msg.id)) {
+              next.push(msg);
+            }
+          }
+          return next;
+        });
+      }
+    },
+    [apiFetch]
+  );
 
   const dismissToast = useCallback(() => setLatestToast(null), []);
 
@@ -342,6 +465,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setGuestCountryCode,
         theme,
         toggleTheme,
+        authModalOpen,
+        authModalMode,
+        openAuthModal,
+        closeAuthModal,
+        loginWithEmail,
+        registerWithEmail,
         loginWithGoogle,
         authError,
         clearAuthError,

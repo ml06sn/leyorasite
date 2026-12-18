@@ -42,7 +42,7 @@ export default defineConfig(() => {
         process.env.DISABLE_HMR === 'true'
           ? null
           : {
-              ignored: ['**/.vs/**', '**/.git/**', '**/node_modules/**'],
+              ignored: ['**/.vs/**', '**/.git/**', '**/node_modules/**', '**/.leyora-data/**'],
             },
     },
   };

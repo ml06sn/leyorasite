@@ -6,7 +6,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { desc, eq, and, asc, sql } from 'drizzle-orm';
 import { createServer as createViteServer } from 'vite';
-import { db } from './src/db/index.ts';
+import { db, isEmbeddedDatabase } from './src/db/index.ts';
 import {
   bookings,
   chatMessages,
@@ -21,12 +21,15 @@ import {
 } from './src/db/schema.ts';
 import { ensureDatabaseSchema } from './src/db/ensureSchema.ts';
 import { ensureCatalogSeeded } from './src/db/seed.ts';
+import { INITIAL_MANAGER_EMAIL, sanitizeUser } from './src/db/users.ts';
+import { hashPassword, signSessionToken, verifyPassword } from './src/lib/session.ts';
 import { type AuthRequest, requireAuth, requireManager } from './src/middleware/auth.ts';
 import { convertUsdToLocal, getCurrencyForCountry, RESIDENCE_COUNTRIES } from './src/shared/currencies.ts';
 import {
   attachWebSocketServer,
   broadcastBookingUpdateToUid,
   getOnlinePresence,
+  processIncomingChatMessage,
   pushNotificationToUid,
 } from './src/server/realtime.ts';
 
@@ -81,6 +84,7 @@ async function startServer() {
   // Public Catalog (Countries, Hotels, Tours, Trains, Reviews)
   app.get('/api/catalog', async (_req, res) => {
     try {
+      await ensureDatabaseSchema();
       await ensureCatalogSeeded();
       const [countryList, hotelList, tourList, trainList, reviewRows] = await Promise.all([
         db.select().from(countries).orderBy(asc(countries.name)),
@@ -123,6 +127,137 @@ async function startServer() {
   });
 
   // Auth & Profile
+  app.get('/api/auth/bootstrap-status', async (_req, res) => {
+    try {
+      await ensureDatabaseSchema();
+      const managers = await db
+        .select({ uid: users.uid })
+        .from(users)
+        .where(eq(users.role, 'manager'));
+      const hasManager = managers.some((m) => !m.uid.startsWith('seed-'));
+      res.json({ hasManager, isEmbeddedDb: isEmbeddedDatabase() });
+    } catch (error: any) {
+      console.error('Bootstrap status error:', error);
+      res.status(500).json({ error: 'Ошибка проверки статуса системы.' });
+    }
+  });
+
+  app.post('/api/auth/register', async (req, res) => {
+    try {
+      await ensureDatabaseSchema();
+      const { email, password, fullName, phone, countryCode, passportNumber, claimFirstManager } = req.body ?? {};
+
+      const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+      const rawPassword = typeof password === 'string' ? password : '';
+      const cleanName = typeof fullName === 'string' ? fullName.trim() : '';
+      const cleanPhone = typeof phone === 'string' ? phone.trim().slice(0, 40) : '';
+      const cleanPassport = typeof passportNumber === 'string' ? passportNumber.trim().slice(0, 40) : '';
+      const cleanCountry = typeof countryCode === 'string' ? countryCode.trim().toUpperCase() : 'RU';
+
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return res.status(400).json({ error: 'Укажите корректный адрес электронной почты.' });
+      }
+      if (rawPassword.length < 6 || rawPassword.length > 128) {
+        return res.status(400).json({ error: 'Пароль должен содержать от 6 до 128 символов.' });
+      }
+      if (cleanName.length < 2 || cleanName.length > 120) {
+        return res.status(400).json({ error: 'Укажите ФИО или имя (от 2 до 120 символов).' });
+      }
+      if (!RESIDENCE_COUNTRIES.some((c) => c.code === cleanCountry)) {
+        return res.status(400).json({ error: 'Выберите поддерживаемую страну проживания.' });
+      }
+
+      const currency = getCurrencyForCountry(cleanCountry);
+      const passwordHash = hashPassword(rawPassword);
+
+      const createdUser = await db.transaction(async (tx) => {
+        const existing = await tx
+          .select()
+          .from(users)
+          .where(eq(users.email, cleanEmail))
+          .limit(1);
+
+        if (existing[0]) {
+          if (!existing[0].passwordHash) {
+            throw Object.assign(new Error('Этот email уже используется для входа через Google. Нажмите «Войти через Google».'), { statusCode: 409 });
+          }
+          throw Object.assign(new Error('Пользователь с таким email уже зарегистрирован. Войдите в систему.'), { statusCode: 409 });
+        }
+
+        const existingManagers = await tx
+          .select({ uid: users.uid })
+          .from(users)
+          .where(eq(users.role, 'manager'));
+        const hasManager = existingManagers.some((m) => !m.uid.startsWith('seed-'));
+
+        const isManager =
+          cleanEmail === INITIAL_MANAGER_EMAIL || (Boolean(claimFirstManager) && !hasManager);
+
+        const uid = `local-${crypto.randomUUID()}`;
+        const inserted = await tx
+          .insert(users)
+          .values({
+            uid,
+            email: cleanEmail,
+            fullName: cleanName,
+            phone: cleanPhone,
+            countryCode: cleanCountry,
+            currencyCode: currency.code,
+            passportNumber: cleanPassport,
+            passwordHash,
+            role: isManager ? 'manager' : 'client',
+            registrationCompleted: true,
+          })
+          .returning();
+
+        return inserted[0];
+      });
+
+      const token = signSessionToken(createdUser.uid, createdUser.email);
+      res.status(201).json({ token, user: sanitizeUser(createdUser) });
+    } catch (error: any) {
+      const status = typeof error?.statusCode === 'number' ? error.statusCode : 500;
+      if (status >= 500) {
+        console.error('Register error:', error);
+      }
+      res.status(status).json({ error: error?.message || 'Не удалось завершить регистрацию.' });
+    }
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    try {
+      await ensureDatabaseSchema();
+      const { email, password } = req.body ?? {};
+      const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+      const rawPassword = typeof password === 'string' ? password : '';
+
+      if (!cleanEmail || !rawPassword) {
+        return res.status(400).json({ error: 'Введите email и пароль.' });
+      }
+
+      const found = await db.select().from(users).where(eq(users.email, cleanEmail)).limit(1);
+      const user = found[0];
+
+      if (!user) {
+        return res.status(401).json({ error: 'Неверный email или пароль.' });
+      }
+      if (!user.passwordHash) {
+        return res.status(401).json({
+          error: 'Этот аккаунт привязан к Google. Используйте кнопку «Войти через Google».',
+        });
+      }
+      if (!verifyPassword(rawPassword, user.passwordHash)) {
+        return res.status(401).json({ error: 'Неверный email или пароль.' });
+      }
+
+      const token = signSessionToken(user.uid, user.email);
+      res.json({ token, user: sanitizeUser(user) });
+    } catch (error: any) {
+      console.error('Login error:', error);
+      res.status(500).json({ error: 'Ошибка входа в систему.' });
+    }
+  });
+
   app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res) => {
     try {
       const user = req.dbUser!;
@@ -174,7 +309,7 @@ async function startServer() {
         .where(eq(users.id, user.id))
         .returning();
 
-      res.json({ user: updated[0] });
+      res.json({ user: sanitizeUser(updated[0]) });
     } catch (error: any) {
       console.error('Register profile error:', error);
       res.status(500).json({ error: 'Не удалось сохранить данные регистрации.' });
@@ -207,7 +342,7 @@ async function startServer() {
         .where(eq(users.id, user.id))
         .returning();
 
-      res.json({ user: updated[0] });
+      res.json({ user: sanitizeUser(updated[0]) });
     } catch (error: any) {
       console.error('Update profile error:', error);
       res.status(500).json({ error: 'Не удалось обновить профиль.' });
@@ -419,10 +554,13 @@ async function startServer() {
         const holder = typeof cardHolder === 'string' ? cardHolder.trim() : '';
 
         if (!isValidLuhn(digits)) {
-          return res.status(400).json({ error: 'Неверный номер банковской карты.' });
+          return res.status(400).json({
+            error:
+              'Неверный номер банковской карты (проверка алгоритмом Луна). Используйте реальную или тестовую карту, например 2200 7007 0000 0002.',
+          });
         }
-        if (!/^\d{2}\/\d{2}$/.test(expiry)) {
-          return res.status(400).json({ error: 'Укажите срок действия карты в формате ММ/ГГ.' });
+        if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(expiry)) {
+          return res.status(400).json({ error: 'Укажите срок действия карты в формате ММ/ГГ (месяц 01–12).' });
         }
         if (cvc.length < 3 || cvc.length > 4) {
           return res.status(400).json({ error: 'Некорректный код CVC/CVV.' });
@@ -611,6 +749,28 @@ async function startServer() {
     }
   });
 
+  app.post('/api/chat/send', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = req.dbUser!;
+      const body = typeof req.body?.body === 'string' ? req.body.body : '';
+      const clientUid = typeof req.body?.clientUid === 'string' ? req.body.clientUid : undefined;
+
+      const created = await processIncomingChatMessage({
+        senderUid: user.uid,
+        senderName: user.fullName || user.email.split('@')[0],
+        senderRole: user.role,
+        currencyCode: user.currencyCode,
+        body,
+        clientUid,
+      });
+
+      res.status(201).json({ messages: created });
+    } catch (error: any) {
+      console.error('Chat send error:', error);
+      res.status(400).json({ error: error?.message || 'Не удалось отправить сообщение.' });
+    }
+  });
+
   // Sales Manager Dashboard APIs
   app.get('/api/manager/overview', requireAuth, requireManager, async (_req: AuthRequest, res) => {
     try {
@@ -665,7 +825,7 @@ async function startServer() {
           economyCount,
         },
         bookings: enrichedBookings,
-        clients: allUsers.filter((u) => !u.uid.startsWith('seed-')),
+        clients: allUsers.filter((u) => !u.uid.startsWith('seed-')).map((u) => sanitizeUser(u)),
         payments: allPayments,
         presence: getOnlinePresence(),
       });
@@ -908,7 +1068,7 @@ async function startServer() {
       if (!updated[0]) {
         return res.status(404).json({ error: 'Пользователь не найден.' });
       }
-      res.json({ user: updated[0] });
+      res.json({ user: sanitizeUser(updated[0]) });
     } catch (error: any) {
       console.error('Update role error:', error);
       res.status(500).json({ error: 'Ошибка изменения роли.' });

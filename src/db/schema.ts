@@ -22,6 +22,7 @@ export const users = pgTable('users', {
   countryCode: text('country_code').notNull().default('RU'),
   currencyCode: text('currency_code').notNull().default('RUB'),
   passportNumber: text('passport_number').notNull().default(''),
+  passwordHash: text('password_hash').notNull().default(''),
   role: text('role').notNull().default('client'), // 'client' | 'manager'
   registrationCompleted: boolean('registration_completed').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow().notNull(),

@@ -1,9 +1,13 @@
+import path from 'path';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle as drizzlePglite } from 'drizzle-orm/pglite';
+import { PGlite } from '@electric-sql/pglite';
 import { Pool } from 'pg';
 import * as schema from './schema.ts';
 
 declare global {
   var _postgresPool: Pool | undefined;
+  var _pgliteClient: PGlite | undefined;
 }
 
 function shouldUseSsl(host?: string, connectionString?: string): boolean {
@@ -20,6 +24,20 @@ function shouldUseSsl(host?: string, connectionString?: string): boolean {
     host.endsWith('.railway.app')
   );
 }
+
+export const isEmbeddedDatabase = (): boolean => {
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  const sqlHost = process.env.SQL_HOST?.trim();
+  return !databaseUrl && !sqlHost;
+};
+
+export const getPgliteClient = (): PGlite => {
+  if (!global._pgliteClient) {
+    const dataDir = path.resolve(process.cwd(), '.leyora-data');
+    global._pgliteClient = new PGlite(dataDir);
+  }
+  return global._pgliteClient;
+};
 
 export const createPool = () => {
   if (!global._postgresPool) {
@@ -61,6 +79,14 @@ export const createPool = () => {
   return global._postgresPool;
 };
 
-const pool = createPool();
+type DrizzleDb = ReturnType<typeof drizzle<typeof schema>>;
 
-export const db = drizzle(pool, { schema });
+function initDb(): DrizzleDb {
+  if (isEmbeddedDatabase()) {
+    const client = getPgliteClient();
+    return drizzlePglite(client, { schema }) as unknown as DrizzleDb;
+  }
+  return drizzle(createPool(), { schema });
+}
+
+export const db: DrizzleDb = initDb();

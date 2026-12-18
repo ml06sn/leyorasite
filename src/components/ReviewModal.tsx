@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Star, X } from 'lucide-react';
 import { Tour, Train } from '../types/travel';
 import { useAuth } from '../contexts/AuthContext';
@@ -24,7 +24,7 @@ export function ReviewModal({
   onClose,
   onSubmitted,
 }: ReviewModalProps) {
-  const { apiFetch, profile, loginWithGoogle } = useAuth();
+  const { apiFetch, profile, openAuthModal } = useAuth();
   const [targetKey, setTargetKey] = useState<string>(
     initialTour
       ? `tour:${initialTour.id}`
@@ -32,6 +32,8 @@ export function ReviewModal({
       ? `train:${initialTrain.id}`
       : tours[0]
       ? `tour:${tours[0].id}`
+      : trains[0]
+      ? `train:${trains[0].id}`
       : ''
   );
   const [rating, setRating] = useState(5);
@@ -41,13 +43,22 @@ export function ReviewModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!targetKey) {
+      if (initialTour) setTargetKey(`tour:${initialTour.id}`);
+      else if (initialTrain) setTargetKey(`train:${initialTrain.id}`);
+      else if (tours[0]) setTargetKey(`tour:${tours[0].id}`);
+      else if (trains[0]) setTargetKey(`train:${trains[0].id}`);
+    }
+  }, [initialTour, initialTrain, tours, trains, targetKey]);
+
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     if (!profile) {
-      await loginWithGoogle();
+      openAuthModal('login');
       return;
     }
 

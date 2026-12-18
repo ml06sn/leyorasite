@@ -2,7 +2,12 @@ import { eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import { users } from './schema.ts';
 
-const INITIAL_MANAGER_EMAIL = 'radaibragim777@gmail.com';
+export const INITIAL_MANAGER_EMAIL = 'radaibragim777@gmail.com';
+
+export function sanitizeUser<T extends { passwordHash?: string }>(user: T): Omit<T, 'passwordHash'> {
+  const { passwordHash: _ignored, ...safeUser } = user;
+  return safeUser;
+}
 
 export async function getOrCreateUser(uid: string, email: string, displayName?: string) {
   try {
@@ -18,9 +23,9 @@ export async function getOrCreateUser(uid: string, email: string, displayName?: 
           .set({ role: 'manager', email: normalizedEmail })
           .where(eq(users.uid, uid))
           .returning();
-        return updated[0];
+        return sanitizeUser(updated[0]);
       }
-      return current;
+      return sanitizeUser(current);
     }
 
     const result = await db
@@ -42,7 +47,7 @@ export async function getOrCreateUser(uid: string, email: string, displayName?: 
       })
       .returning();
 
-    return result[0];
+    return sanitizeUser(result[0]);
   } catch (error) {
     console.error('Failed to get or create user:', error);
     throw new Error('Ошибка синхронизации профиля пользователя.', { cause: error });

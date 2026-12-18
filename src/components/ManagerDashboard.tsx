@@ -36,7 +36,6 @@ export function ManagerDashboard({ countries, hotels, onCatalogUpdated }: Manage
   const {
     profile,
     apiFetch,
-    wsConnected,
     onlineClientUids,
     chatMessages,
     sendChatMessage,
@@ -169,12 +168,16 @@ export function ManagerDashboard({ countries, hotels, onCatalogUpdated }: Manage
     }
   };
 
-  const handleSendManagerReply = (e: React.FormEvent) => {
+  const handleSendManagerReply = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = replyText.trim();
     if (!trimmed || !activeClientUid) return;
-    sendChatMessage(trimmed, activeClientUid);
-    setReplyText('');
+    try {
+      await sendChatMessage(trimmed, activeClientUid);
+      setReplyText('');
+    } catch (err: any) {
+      setStatusFeedback(err?.message || 'Ошибка отправки сообщения.');
+    }
   };
 
   if (profile?.role !== 'manager') return null;
@@ -449,7 +452,7 @@ export function ManagerDashboard({ countries, hotels, onCatalogUpdated }: Manage
                 />
                 <button
                   type="submit"
-                  disabled={!wsConnected || !replyText.trim()}
+                  disabled={!replyText.trim()}
                   className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-40 rounded-lg transition-colors"
                 >
                   <Send className="w-4 h-4" />
