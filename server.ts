@@ -994,6 +994,19 @@ async function startServer() {
     }
   });
 
+  app.get('/api/site-zip/download', (_req, res) => {
+    try {
+      const zipPath = path.resolve(process.cwd(), 'LEYORA_Site.zip');
+      if (!fs.existsSync(zipPath)) {
+        return res.status(404).json({ error: 'Архив сайта ещё не создан.' });
+      }
+      res.download(zipPath, 'LEYORA_Site.zip');
+    } catch (error: any) {
+      console.error('Site zip download error:', error);
+      res.status(500).json({ error: 'Не удалось скачать архив сайта.' });
+    }
+  });
+
   // Vite dev middleware or static dist serving
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
